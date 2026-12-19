@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rusty Flowers — bouquet generator</title>
+  <meta name="description" content="Grow a one-of-a-kind 3D flower bouquet. Procedurally generated in Rust + WebAssembly.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="stage">
+    <canvas id="scene" aria-label="3D bouquet. Drag to turn, scroll to zoom."></canvas>
+    <header class="title">
+      <p class="eyebrow">Rusty Flowers · No. <span id="seed-label">—</span></p>
+      <h1 id="name">Growing…</h1>
+      <p id="recipe"></p>
+    </header>
+    <p id="status" class="status">Planting seeds…</p>
+    <p class="hint">Drag to turn · scroll to zoom · space for a new bouquet</p>
+  </main>
+
+  <section class="dock" aria-label="Bouquet controls">
+    <button id="new" class="primary" type="button">New bouquet</button>
+    <div class="group">
+      <span class="label" id="palette-label">Palette</span>
+      <div id="palettes" class="swatches" role="radiogroup" aria-labelledby="palette-label"></div>
+    </div>
+    <div class="group">
+      <span class="label" id="wrap-label">Wrap</span>
+      <div id="wraps" class="swatches" role="radiogroup" aria-labelledby="wrap-label"></div>
+    </div>
+    <div class="group">
+      <label class="label" for="count">Stems <output id="count-out" for="count"></output></label>
+      <input id="count" type="range" min="7" max="30" step="1">
+    </div>
+    <div class="group">
+      <label class="label" for="seed">Seed</label>
+      <input id="seed" type="number" min="0" max="4294967295" inputmode="numeric">
+    </div>
+    <div class="actions">
+      <button id="copy" class="ghost" type="button">Copy link</button>
+      <button id="download" class="ghost" type="button">Save PNG</button>
+    </div>
+  </section>
+
+  <script type="module" src="main.js"></script>
+</body>
+</html>

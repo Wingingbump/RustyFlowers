@@ -1,0 +1,15 @@
+[package]
+name = "rusty_flowers"
+version = "0.1.0"
+edition = "2024"
+description = "Procedural 3D flower bouquet generator, compiled to WebAssembly"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
