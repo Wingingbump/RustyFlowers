@@ -95,7 +95,7 @@ const PALETTES: [Palette; 6] = [
     // Twilight
     Palette { flowers: &[0xb39ddb, 0x7e57c2, 0xe6dcf5, 0x6d8bd6, 0xf2f0fa], kinds: [1.5, 1.0, 1.0, 0.5, 1.5, 1.0, 0.8, 0.5, 2.0], ribbon: 0x4a3b78, babys: false, lavender: true, eucalyptus: true },
     // Classic
-    Palette { flowers: &[0xa4161a, 0xc81d25, 0x7d0a12, 0xb5121b], kinds: [4.0, 0.5, 0.5, 0.0, 0.6, 1.0, 1.5, 0.3, 0.2], ribbon: 0x26221f, babys: true, lavender: false, eucalyptus: false },
+    Palette { flowers: &[0x8f1018, 0xad1620, 0x6a0810, 0x9c0f18], kinds: [4.0, 0.5, 0.5, 0.0, 0.6, 1.0, 1.5, 0.3, 0.2], ribbon: 0x26221f, babys: true, lavender: false, eucalyptus: false },
     // Meadow
     Palette { flowers: &[0xffd23f, 0xffffff, 0x9b5de5, 0xf15bb5, 0x00bbf9, 0xfe9a37], kinds: [0.5, 0.2, 1.0, 3.0, 1.5, 1.0, 0.8, 0.5, 0.5], ribbon: 0x6a8d4f, babys: true, lavender: true, eucalyptus: false },
     // Snow
@@ -130,7 +130,15 @@ const THETA_MAX: f32 = 1.35; // how far down the sides the flower dome reaches
 /// Heads may come this close, as a fraction of their summed reach (petals touch and tuck).
 const PACK: f32 = 0.8;
 
+/// Single-variety override (-1 = use the palette's mix).
+pub static SOLO: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
 fn pick_kind(rng: &mut Rng, w: &[f32; 9]) -> Kind {
+    let solo = SOLO.load(std::sync::atomic::Ordering::Relaxed);
+    if (0..9).contains(&solo) {
+        rng.f();
+        return KINDS[solo as usize];
+    }
     let total: f32 = w.iter().sum();
     let mut x = rng.f() * total;
     for (i, wi) in w.iter().enumerate() {
@@ -470,8 +478,9 @@ pub fn build(m: &mut Mesh, p: &Params) -> Info {
         let dir = cap_dir(&mut r, 1.1, 1.55);
         let base = c + dir * (rd * 0.62);
         let mut out = (dir + V3::Y * r.range(0.0, 0.3)).norm();
-        let len = r.range(0.4, 0.55);
-        let width = len * r.range(0.32, 0.42);
+        // Salal-like ovate leaves: broad, round-tipped, widest below the middle.
+        let len = r.range(0.3, 0.42);
+        let width = len * r.range(0.5, 0.6);
         let col = greens[r.int(3)] * r.range(0.85, 1.1);
         let fits = |o: V3| {
             (1..=4).all(|k| wrap.clearance(base + o * (len * k as f32 / 4.0)) > width * 0.5 + 0.02)
@@ -486,7 +495,7 @@ pub fn build(m: &mut Mesh, p: &Params) -> Info {
             out = (out + V3::Y * 0.2).norm();
         }
         if ok {
-            flowers::leaf(m, base, out, V3::Y, len, width, 0.18, 0.05, 0.75, 0.9, col, (6, 10));
+            flowers::leaf(m, base, out, V3::Y, len, width, 0.16, 0.06, 0.75, 0.7, col, (7, 10));
         }
     }
 

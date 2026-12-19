@@ -37,8 +37,15 @@ pub struct Petal {
     pub twist: f32,
     pub lean: f32,
     pub edge: f32,
-    /// Serrated tip (carnations).
+    /// Serrated tip (carnations) and how many teeth across it.
     pub teeth: f32,
+    pub tooth_n: f32,
+    /// V-shaped groove along the midrib (lily tepals).
+    pub crease: f32,
+    /// Middle of the petal bows outward (egg-shaped tulip cups).
+    pub bulge: f32,
+    /// Base-to-tip colour ramp exponent (large = colour only at the very edge, picotee).
+    pub grad: f32,
     /// Grid resolution (across, along).
     pub res: (usize, usize),
     pub base: V3,
@@ -64,7 +71,11 @@ impl Petal {
             lean: 0.0,
             edge: 0.0,
             teeth: 0.0,
-            res: (12, 14),
+            tooth_n: 3.5,
+            crease: 0.0,
+            bulge: 0.0,
+            grad: 0.7,
+            res: (14, 16),
             base,
             tip,
         }
@@ -107,30 +118,36 @@ pub fn petal(m: &mut Mesh, mat: Mat, center: V3, bs: &Basis, phi: f32, tilt: f32
     let inward = bs.w * st - radial * ct;
     let maxw = s.a.powf(s.a) * s.b.powf(s.b) / (s.a + s.b).powf(s.a + s.b);
     let s = *s;
-    m.grid(s.res.0, s.res.1, false, mat, move |u, v| {
+    m.grid(s.res.0, s.res.1, false, mat, move |u, v0| {
         let sx = u * 2.0 - 1.0;
+        // Rows bunch up toward the tip, where the outline turns fastest, so tips stay round
+        // instead of closing in a few long straight chords.
+        let v = (v0 * PI * 0.5).sin();
         let mut hw = 0.5 * s.width * v.powf(s.a) * (1.0 - v).max(0.0).powf(s.b) / maxw;
         hw *= 1.0 + s.edge * v * ((v * 17.0 + s.phase * 3.0).sin() * 0.6 + (v * 29.0 + s.phase * 7.0).sin() * 0.4);
         let x = sx * hw;
         let mut y = v * s.len;
         if s.teeth > 0.0 {
-            y *= 1.0 - s.teeth * (sx * PI * 3.5 + s.phase).sin().abs() * smoothstep(0.55, 1.0, v);
+            y *= 1.0 - s.teeth * (sx * PI * s.tooth_n + s.phase).sin().abs() * smoothstep(0.6, 1.0, v);
         }
-        let mut z = sx * sx * hw * (s.cup - s.roll * v * v);
+        let bow = s.bulge * s.len * (PI * v).sin();
+        let mut z = sx * sx * hw * (s.cup - s.roll * v * v) + s.crease * hw * sx.abs();
         let mut xx = x;
         if s.wrap > 0.0 {
-            let rho = (r0 + y * st).max(s.rho_min);
+            let rho = (r0 + y * st + bow).max(s.rho_min);
             let ang = (x / rho).clamp(-2.5, 2.5);
             xx = lerp(x, rho * ang.sin(), s.wrap);
             z = lerp(z, rho * (1.0 - ang.cos()), s.wrap);
         }
         xx += s.lean * s.len * v * v;
-        z -= s.curl * s.len * v * v;
-        z += s.ruffle * hw * (sx * s.freq + s.phase).sin() * v * v;
+        z -= s.curl * s.len * v * v + bow;
+        // Ruffle: a main wave plus a finer crinkle that drifts along the petal.
+        z += s.ruffle * hw * v * v
+            * ((sx * s.freq + s.phase).sin() + 0.35 * (sx * s.freq * 1.7 + v * 7.0 + s.phase * 2.0).sin());
         let (ts, tc) = (s.twist * v).sin_cos();
         let (xr, zr) = (xx * tc - z * ts, xx * ts + z * tc);
         let p = center + radial * r0 + along * y + across * xr + inward * zr;
-        (p, s.base.lerp(s.tip, v.powf(0.7)))
+        (p, s.base.lerp(s.tip, v.powf(s.grad)))
     });
 }
 
@@ -160,8 +177,54 @@ fn deepen(col: V3, k: f32) -> V3 {
     (v3(sat.x.max(0.0), sat.y.max(0.0), sat.z.max(0.0)) * (k + 0.1)).min1()
 }
 
+/// Peony ("bomb" form): a crumpled ball of ruffled petals cupped by two rings of broad guard
+/// petals. Guard petals in one ring each cover about their share of the circle, so they
+/// touch without crossing; the inner ring stands more upright than the outer.
+fn peony(m: &mut Mesh, rng: &mut Rng, c: V3, bs: &Basis, size: f32, col: V3, open: f32) {
+    let deep = deepen(col, 0.8);
+    let tip = col.lerp(V3::ONE, 0.15);
+    let spread = 0.4 + 0.6 * open;
+    let f = Frill {
+        rings: 11,
+        theta: (0.06, 0.82),
+        reach: (0.36, 0.66),
+        folds: (5, 1),
+        teeth: (0, 0),
+        amp: (0.04, 0.06),
+        ragged: 0.09,
+    };
+    frills(m, rng, c + bs.w * (size * 0.02), bs, size, spread, &f, deep, col, tip, 1.0);
+    let phase = rng.f() * TAU;
+    for ring in 0..2 {
+        let rf = ring as f32;
+        let n = 5;
+        for k in 0..n {
+            let jt = rng.range(-0.06, 0.06);
+            let jp = rng.range(-0.12, 0.12);
+            let len = size * (0.8 + 0.15 * rf) * rng.range(0.92, 1.04);
+            let mut p = Petal::new(len, len * (0.95 + 0.1 * rf), deep.lerp(col, 0.55), tip).organic(rng, 0.5);
+            p.a = 0.55;
+            p.b = 0.3;
+            p.cup = 0.8;
+            p.roll = 0.15 * rf * open;
+            p.curl = 0.05 * open;
+            p.ruffle = 0.05;
+            p.freq = 5.0;
+            p.edge = 0.12;
+            p.res = (16, 14);
+            let tilt = (1.0 + 0.3 * rf) * spread + jt;
+            let phi = phase + (k as f32 + 0.5 * rf) / n as f32 * TAU + jp;
+            petal(m, PETAL, c, bs, phi, tilt, size * (0.1 + 0.04 * rf), &p);
+        }
+    }
+    calyx(m, c, bs, size, rng);
+}
+
 pub fn rose(m: &mut Mesh, rng: &mut Rng, c: V3, axis: V3, size: f32, col: V3, open: f32, peony: bool) {
     let bs = Basis::from_axis(axis);
+    if peony {
+        return self::peony(m, rng, c, &bs, size, col, open);
+    }
     let n = if peony { 34 + rng.int(8) } else { 20 + rng.int(6) };
     let deep = deepen(col, 0.8);
     let tip = col.lerp(V3::ONE, 0.12);
@@ -186,14 +249,21 @@ pub fn rose(m: &mut Mesh, rng: &mut Rng, c: V3, axis: V3, size: f32, col: V3, op
         p.a = 0.55;
         p.b = 0.32;
         if peony {
+            // Broad, rounded, softly crumpled petals (not narrow frills).
+            p.width = len * (1.15 + 0.2 * t);
+            p.a = 0.6;
+            p.b = 0.28;
             p.wrap = (1.0 - t).powf(2.0) * 0.6;
-            p.cup = 0.8;
-            p.roll = 0.3 * t * t * open;
+            p.cup = 0.85;
+            p.roll = 0.2 * t * t * open;
             p.curl = 0.05 * t * open;
-            p.ruffle = 0.18;
-            p.freq = 9.0;
+            p.ruffle = 0.07 + 0.05 * (1.0 - t);
+            p.freq = 6.0;
+            p.edge = 0.12;
             p.rho_min = size * (0.06 + 0.3 * t);
+            p.res = (16, 14);
         } else {
+            p.res = (16, 16);
             p.wrap = (1.0 - t).powf(1.3) * (1.0 - 0.35 * open);
             p.cup = lerp(0.9, 0.45, t);
             p.roll = 0.9 * t * t * open;
@@ -220,14 +290,15 @@ pub fn ranunculus(m: &mut Mesh, rng: &mut Rng, c: V3, axis: V3, size: f32, col: 
         let jitter = rng.range(-0.1, 0.1);
         let jt = rng.range(-0.05, 0.05);
         let len = size * (0.3 + 0.5 * t.powf(0.8));
-        let mut p = Petal::new(len, len * 1.15, deep.lerp(col, 0.4 + 0.4 * t), tip).organic(rng, 0.5);
+        // Thin, very round, tissue-like cups; low irregularity keeps the shells neat.
+        let mut p = Petal::new(len, len * 1.15, deep.lerp(col, 0.4 + 0.4 * t), tip).organic(rng, 0.25);
         p.a = 0.6;
-        p.b = 0.22;
+        p.b = 0.3;
         p.cup = lerp(1.2, 0.7, t);
         p.wrap = (1.0 - t) * 0.9;
         p.rho_min = size * (0.06 + 0.32 * t);
         p.curl = 0.05 * t * open;
-        p.res = (8, 8);
+        p.res = (11, 9);
         let tilt = (0.1 + 0.85 * t.powf(1.4)) * (0.45 + 0.55 * open) + jt;
         petal(m, PETAL, c, &bs, phase + k as f32 * GOLDEN + jitter, tilt, size * (0.02 + 0.12 * t), &p);
     }
@@ -235,39 +306,90 @@ pub fn ranunculus(m: &mut Mesh, rng: &mut Rng, c: V3, axis: V3, size: f32, col: 
     calyx(m, c, &bs, size * 0.8, rng);
 }
 
-/// Carnation: crowded fan-shaped petals with frilly, serrated tips; sometimes edged in a second color.
+/// Settings for `frills`: nested rings of pleated petal sheet.
+struct Frill {
+    rings: usize,
+    /// Cone angle from the axis, innermost and outermost ring (before `spread`).
+    theta: (f32, f32),
+    /// Ring outer radius, innermost and outermost, as a multiple of size.
+    reach: (f32, f32),
+    /// Pleats around the innermost ring, and how many more each ring out.
+    folds: (usize, usize),
+    /// Teeth around the edge (0 = smooth), innermost and per ring.
+    teeth: (usize, usize),
+    /// Pleat depth as a multiple of size, innermost and outermost.
+    amp: (f32, f32),
+    /// Edge radius variation (ragged outline).
+    ragged: f32,
+}
+
+/// Nested rings, each one continuous sheet pleated like an accordion around the flower.
+/// Rings sit on cones a set angle apart and their pleats stay shallower than that gap, so
+/// layers never cut through each other (the problem with dozens of separate frilly petals).
+#[allow(clippy::too_many_arguments)]
+fn frills(m: &mut Mesh, rng: &mut Rng, c: V3, bs: &Basis, size: f32, spread: f32, f: &Frill, deep: V3, col: V3, tip_col: V3, grad: f32) {
+    for k in 0..f.rings {
+        let t = k as f32 / (f.rings - 1) as f32;
+        let theta = lerp(f.theta.0, f.theta.1, t.powf(1.1)) * spread;
+        let r0 = size * (0.02 + 0.05 * t);
+        let r1 = size * lerp(f.reach.0, f.reach.1, t.powf(0.7));
+        let folds = (f.folds.0 + f.folds.1 * k) as f32; // whole numbers keep the ring seamless
+        let teeth = (f.teeth.0 + f.teeth.1 * k) as f32;
+        let amp = size * lerp(f.amp.0, f.amp.1, t);
+        let (ph, ph2, ph3, ph4) = (rng.f() * TAU, rng.f() * TAU, rng.f() * TAU, rng.f() * TAU);
+        let wob = rng.range(0.035, 0.06) * spread;
+        let base_col = deep.lerp(col, 0.3 + 0.4 * t);
+        let bsc = *bs;
+        let ragged = f.ragged;
+        let nu = if teeth > 0.0 { (teeth * 4.0) as usize } else { (folds * 14.0) as usize };
+        m.grid(nu, 7, true, PETAL, move |u, v| {
+            let a = u * TAU;
+            let dir = bsc.u * a.cos() + bsc.v * a.sin();
+            // Slow undulation so rings aren't perfectly round or level.
+            let th = theta + wob * ((a * 3.0 + ph2).sin() + 0.5 * (a * 7.0 + ph4).sin());
+            let r_edge = r1 * (1.0 + ragged * ((a * 2.0 + ph3).sin() + 0.7 * (a * 5.0 + ph4).sin()));
+            // Pinked edge: rounded teeth with sharp notches between them.
+            let tooth = if teeth > 0.0 { 0.93 + 0.07 * (a * teeth * 0.5).sin().abs().sqrt() } else { 1.0 };
+            let r = lerp(r0, r_edge * tooth, v);
+            let (st, ct) = th.sin_cos();
+            let along = dir * st + bsc.w * ct;
+            let nrm = dir * ct - bsc.w * st;
+            // Irregular accordion pleats (the phase drifts around the ring), plus a finer crinkle.
+            let fa = a * folds + ph + 1.4 * (a * 2.0 + ph3).sin() + 0.8 * (a * 5.0 + ph2).sin();
+            let pleat = fa.sin() + 0.3 * (fa * 2.1 + v * 3.0).sin();
+            let p = c + along * r + nrm * (amp * smoothstep(0.1, 1.0, v) * pleat);
+            let col = base_col.lerp(tip_col, v.powf(grad));
+            // Pleat valleys sit in a little shadow even before lighting.
+            (p, col * (0.9 + 0.1 * pleat.clamp(-1.0, 1.0)))
+        });
+    }
+}
+
+/// Carnation: layered frills with finely pinked edges; sometimes edged in a second colour.
 pub fn carnation(m: &mut Mesh, rng: &mut Rng, c: V3, axis: V3, size: f32, col: V3, open: f32) {
     let bs = Basis::from_axis(axis);
-    let n = 30 + rng.int(8);
-    let picotee = rng.chance(0.35);
-    let edge_col = if picotee {
-        if col.x + col.y + col.z > 2.2 { hex(0xc2185b) } else { V3::ONE * 0.97 }
+    // Picotee (a contrasting rim) only on coloured flowers: pale ones get a deeper rim of their
+    // own hue, rich ones a white rim. White and cream carnations stay plain.
+    let sat = col.x.max(col.y).max(col.z) - col.x.min(col.y).min(col.z);
+    let picotee = rng.chance(0.35) && sat > 0.12;
+    let edge_col = if !picotee {
+        col.lerp(V3::ONE, 0.12)
+    } else if col.x + col.y + col.z > 2.2 {
+        deepen(col, 0.55)
     } else {
-        col.lerp(V3::ONE, 0.1)
+        V3::ONE * 0.97
     };
-    let deep = deepen(col, 0.85);
-    let phase = rng.f() * TAU;
-    for k in 0..n {
-        let t = k as f32 / (n - 1) as f32;
-        let jitter = rng.range(-0.15, 0.15);
-        let jt = rng.range(-0.08, 0.08);
-        let len = size * (0.5 + 0.5 * t.powf(0.7));
-        let tip = col.lerp(edge_col, if picotee { 0.85 } else { 0.5 });
-        let mut p = Petal::new(len, len * 1.1, deep.lerp(col, 0.5), tip).organic(rng, 0.6);
-        p.a = 1.0;
-        p.b = 0.2;
-        p.cup = 0.35;
-        // The frill must stay well below the mesh resolution across the petal, or it aliases
-        // into jagged shards: ~5 waves over 24 columns.
-        p.ruffle = 0.28;
-        p.freq = 10.0;
-        p.teeth = 0.07;
-        p.curl = 0.1 * t * open;
-        p.res = (24, 10);
-        let tilt = (0.25 + 1.0 * t.powf(1.2)) * (0.4 + 0.6 * open) + jt;
-        petal(m, PETAL, c, &bs, phase + k as f32 * GOLDEN + jitter, tilt, size * (0.03 + 0.06 * t), &p);
-    }
-    // Carnations have a long tubular calyx.
+    let f = Frill {
+        rings: 10,
+        theta: (0.18, 1.46),
+        reach: (0.36, 0.88),
+        folds: (9, 2),
+        teeth: (34, 3),
+        amp: (0.03, 0.048),
+        ragged: 0.05,
+    };
+    let tip = col.lerp(edge_col, if picotee { 1.0 } else { 0.5 });
+    frills(m, rng, c, &bs, size, 0.35 + 0.65 * open, &f, deepen(col, 0.8), col, tip, if picotee { 5.0 } else { 1.3 });    // Carnations have a long tubular calyx.
     let g = hex(0x6d8f55);
     m.ellipsoid(c - bs.w * (size * 0.18), &bs, v3(0.13, 0.13, 0.3) * size, 12, 8, STEM, |_, v| g * (0.85 + 0.2 * v));
 }
@@ -289,9 +411,11 @@ pub fn lily(m: &mut Mesh, rng: &mut Rng, c: V3, axis: V3, size: f32, col: V3, op
         p.b = 0.8;
         p.cup = 0.5;
         p.curl = 0.05 + 0.45 * open;
-        p.ruffle = if outer { 0.0 } else { 0.08 };
+        p.ruffle = if outer { 0.0 } else { 0.1 };
         p.freq = 3.0;
-        p.res = (8, 16);
+        p.crease = if outer { 0.3 } else { 0.22 };
+        p.edge = 0.12;
+        p.res = (10, 18);
         let tilt = 0.25 + 0.75 * open + if outer { 0.05 } else { 0.0 } + jt;
         petal(m, mat, c, &bs, phase + k as f32 * PI / 3.0, tilt, size * 0.05, &p);
     }
@@ -353,19 +477,26 @@ pub fn tulip(m: &mut Mesh, rng: &mut Rng, c: V3, axis: V3, size: f32, col: V3, o
         let outer = k % 2 == 0;
         let jt = rng.range(-0.04, 0.04);
         let len = size * if outer { 1.3 } else { 1.22 };
-        // Tulips stay a smooth cup: petals wrap the axis and only flare slightly as they open.
-        let mut p = Petal::new(len, len * 0.78, heart, tip).organic(rng, 0.3);
-        p.a = 0.75;
-        p.b = 0.45;
-        p.cup = 1.2;
-        p.wrap = 0.6 - 0.2 * open;
-        p.curl = -0.05 + 0.1 * open;
+        // An egg-shaped cup: petals wrap a bulging shell and their tips turn in; they only
+        // loosen a little as the flower opens. Outer petals sit on a wider shell than inner
+        // ones and each covers just under its share of the circle, so neighbours never cross.
+        let shell = size * if outer { 0.27 } else { 0.215 };
+        let cover = if outer { 0.98 } else { 1.12 }; // half-angle at the widest point
+        let tilt = 0.05 + 0.2 * open + if outer { 0.04 } else { 0.0 } + jt;
+        let r0 = shell - size * 0.2;
+        // Shell radius at the widest row (v = a/(a+b)), matching `petal`'s wrap radius.
+        let vw = 0.8 / 1.4;
+        let rho_w = r0 + len * vw * tilt.sin() + 0.1 * len * (PI * vw).sin();
+        let mut p = Petal::new(len, 2.0 * rho_w * cover, heart, tip).organic(rng, 0.2);
+        p.a = 0.8;
+        p.b = 0.6;
+        p.cup = 0.3;
+        p.wrap = 1.0 - 0.3 * open;
+        p.bulge = 0.1;
+        p.curl = -0.1 + 0.16 * open;
         p.ruffle = 0.0;
-        p.res = (12, 16);
-        // Outer petals sit on a wider shell than inner ones, so the two layers don't intersect.
-        p.rho_min = size * if outer { 0.24 } else { 0.16 };
-        let tilt = 0.06 + 0.22 * open + if outer { 0.06 } else { 0.0 } + jt;
-        let r0 = size * if outer { 0.07 } else { 0.02 };
+        p.res = (16, 18);
+        p.rho_min = shell * 0.6;
         petal(m, PETAL, c, &bs, phase + k as f32 * PI / 3.0, tilt, r0, &p);
     }
     m.ellipsoid(c - bs.w * (size * 0.04), &bs, v3(0.14, 0.14, 0.12) * size, 10, 6, STEM, |_, _| {
@@ -458,10 +589,13 @@ pub fn leaf(m: &mut Mesh, base: V3, dir: V3, normal_hint: V3, len: f32, width: f
     let nrm = side.cross(d);
     let tipc = col * 0.85;
     let rib = col.lerp(v3(0.85, 0.92, 0.7), 0.35);
+    // Each leaf gets its own gentle edge wave, seeded from where it grows.
+    let ph = (base.x * 91.7 + base.y * 37.3 + base.z * 53.1).sin() * 43.7;
     m.grid(res.0, res.1, false, LEAF, move |u, v| {
         let s = u * 2.0 - 1.0;
         let hw = 0.5 * width * (PI * v.powf(skew)).sin().max(0.0).powf(round);
-        let p = base + d * (v * len) + side * (s * hw) + nrm * (fold * s.abs() * hw - droop * v * v * len);
+        let wave = 0.06 * hw * s.abs() * (v * 9.0 + ph).sin();
+        let p = base + d * (v * len) + side * (s * hw) + nrm * (fold * s.abs() * hw - droop * v * v * len + wave);
         let c = col.lerp(tipc, v).lerp(rib, (-s.abs() * 14.0).exp() * 0.6);
         (p, c)
     });
@@ -523,23 +657,37 @@ pub fn stem(m: &mut Mesh, pts: &[V3], radius: f32, col: V3) {
 pub fn babys_breath(m: &mut Mesh, rng: &mut Rng, tip: V3, dir: V3, path: &[V3], ok: impl Fn(V3) -> bool) {
     let stalk = hex(0x7d9365);
     stem(m, path, 0.007, stalk);
+    // An airy cloud: branches fork into short twigs, each ending in a few tiny florets.
     let n = 5 + rng.int(4);
     for _ in 0..n {
         let d = (dir + rng.unit() * 0.9).norm();
-        let l = rng.range(0.06, 0.16);
+        let l = rng.range(0.06, 0.15);
         let end = tip + d * l;
         let mid = tip.lerp(end, 0.5) + rng.unit() * 0.01;
-        let k = 4 + rng.int(5);
         let branch_ok = ok(mid) && ok(end);
         if branch_ok {
-            m.tube(&[tip, mid, end], 4, STEM, |_| 0.0035, |_| stalk);
+            m.tube(&[tip, mid, end], 3, STEM, |v| 0.003 * (1.0 - 0.4 * v), |_| stalk);
         }
-        for _ in 0..k {
-            let p = end + rng.unit() * rng.range(0.0, 0.045);
-            let w = rng.range(0.9, 1.0);
-            let r = rng.range(0.014, 0.022);
-            if branch_ok && ok(p) {
-                m.ball(p, r, v3(w, w, w * 0.96), FUZZ);
+        for _ in 0..4 {
+            let td = (d + rng.unit() * 0.9).norm();
+            let twig = end + td * rng.range(0.02, 0.05);
+            let twig_ok = branch_ok && ok(twig);
+            if twig_ok {
+                m.tube(&[end, twig], 3, STEM, |_| 0.0017, |_| stalk);
+            }
+            for _ in 0..3 {
+                let p = twig + rng.unit() * rng.range(0.004, 0.016);
+                let w = rng.range(0.92, 1.0);
+                let r = rng.range(0.0075, 0.011);
+                let face = (p - twig + td * 0.01).norm();
+                if twig_ok && ok(p) {
+                    // A tiny double floret: a flattened puff with a faint cream eye.
+                    let fb = Basis::from_axis(face);
+                    let col = v3(w, w, w * 0.97);
+                    m.ellipsoid(p, &fb, v3(r, r, r * 0.6), 8, 5, FUZZ, move |_, v| {
+                        col * (0.9 + 0.1 * v)
+                    });
+                }
             }
         }
     }

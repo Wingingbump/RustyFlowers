@@ -55,6 +55,12 @@ pub extern "C" fn generate(seed: u32, count: u32, palette: u32, wrap: u32, open:
     })
 }
 
+/// Make every flower one variety (index in bouquet KINDS order), or -1 for the palette's mix.
+#[unsafe(no_mangle)]
+pub extern "C" fn set_solo(kind: i32) {
+    bouquet::SOLO.store(kind, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Bake ambient occlusion for the current mesh: two floats per vertex (front, back).
 /// Bake once with the flowers fully open; the same values are reused while they bloom,
 /// since opening never changes the vertex layout. Returns the number of floats.

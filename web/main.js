@@ -34,6 +34,7 @@ const view = {
   yaw: Number(query.get('yaw')) || 0,
   pitch: clamp(Number(query.get('pitch')) || 0.3, -0.3, 1.25),
   zoom: clamp(Number(query.get('zoom')) || 1, 0.3, 2.2),
+  focus: clamp(Number(query.get('focus')) || 0, 0, 1), // 0 = whole bouquet, 1 = aim at the flowers
   lastInteract: -1e9,
 };
 
@@ -162,12 +163,16 @@ vec3 surface(vec3 c, vec2 uv, int kind, out float h) {
     float s = uv.x * 2.0 - 1.0;
     float fan = s / (0.22 + uv.y);
     float wob = noise(vPos * 40.0);
-    float veins = smoothstep(0.55, 1.0, abs(sin(fan * 24.0 + wob * 1.5)));
-    c *= 1.0 - 0.06 * veins * (1.0 - 0.6 * uv.y);
+    // Fine, irregular veins (two interleaved sets so they don't read as even stripes),
+    // fading out toward the rim.
+    float v1 = smoothstep(0.7, 1.0, abs(sin(fan * 40.0 + wob * 2.5)));
+    float v2 = smoothstep(0.8, 1.0, abs(sin(fan * 67.0 + wob * 4.0 + 1.3)));
+    float veins = (v1 * 0.7 + v2 * 0.3) * (1.0 - 0.7 * smoothstep(0.4, 1.0, uv.y));
+    c *= 1.0 - 0.045 * veins;
     c *= mix(0.8, 1.0, smoothstep(0.0, 0.45, uv.y));
     c = mix(c, min(c * 1.08 + 0.04, vec3(1.0)), smoothstep(0.72, 1.0, abs(s)) * smoothstep(0.25, 1.0, uv.y));
     c *= 0.95 + 0.1 * noise(vPos * 90.0);
-    h = (-veins * 0.6 + noise(vPos * 70.0) * 0.4) * 0.0005;
+    h = (-veins * 0.5 + noise(vPos * 70.0) * 0.5) * 0.00035;
     if (kind == 7) { // lily speckles toward the throat
       vec2 g = uv * vec2(9.0, 16.0);
       vec2 cell = floor(g);
@@ -229,7 +234,12 @@ void main() {
   col += sun * spec * 0.35 * pow(max(dot(n, H), 0.0), 16.0 + spec * 70.0) * sh * ao;
   float fres = 1.0 - abs(dot(n, V));
   col += base * pow(fres, 3.0) * 0.3 * (0.5 + 0.5 * max(dot(n, L2), 0.0)) * ao;
-  if (vKind == 1 || vKind == 7) col += base * pow(fres, 2.0) * 0.16 * ao; // velvet sheen on petals
+  if (vKind == 1 || vKind == 7) {
+    col += base * pow(fres, 2.0) * 0.16 * ao; // velvet sheen on petals
+    // Light bouncing between petals picks up their colour: crevices glow warmer and richer
+    // instead of turning muddy grey-brown.
+    col += base * base * (1.0 - ao) * 0.5;
+  }
 
   vec3 outc = pow(aces(col * 1.15), vec3(1.0 / 2.2));
   outc += (hash(vec3(gl_FragCoord.xy, 1.0)) - 0.5) * 0.014; // fine film grain
@@ -398,7 +408,7 @@ function draw(time) {
   const halfH = (top - bottom) / 2;
   const fit = Math.max(halfH, radius / aspect) / Math.tan(wasm.fov() / 2);
   const dist = fit * 1.12 * view.zoom;
-  const cam = new Float32Array(wasm.memory.buffer, wasm.camera(view.yaw, view.pitch, dist, aspect, (top + bottom) / 2), 19);
+  const cam = new Float32Array(wasm.memory.buffer, wasm.camera(view.yaw, view.pitch, dist, aspect, (top + bottom) / 2 + view.focus * (rawTop - 0.45 - (top + bottom) / 2)), 19);
   const viewProj = cam.subarray(0, 16);
 
   gl.enable(gl.DEPTH_TEST);
@@ -637,6 +647,7 @@ async function init() {
 
   try {
     wasm = await loadWasm();
+    if (query.has('solo')) wasm.set_solo(Number(query.get('solo')) | 0);
   } catch (err) {
     status.textContent = 'Could not load rusty_flowers.wasm — serve this folder over http(s).';
     console.error(err);

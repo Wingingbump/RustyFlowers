@@ -5,6 +5,9 @@ is generated in **Rust**, compiled to **WebAssembly**, and rendered with **WebGL
 
 - Roses, peonies, ranunculus, carnations, lilies, hydrangeas, tulips, daisies and anemones, plus
   spray-rose buds, baby's breath, lavender, eucalyptus and layered greenery
+- Carnations and peony centres are built from nested, accordion-pleated frill rings (pinked edges on
+  carnations) that never cut through each other; tulips are egg-shaped cups whose petals are sized so
+  neighbours never cross
 - Flowers bloom open when a bouquet is grown, and sway gently in a breeze
 - Tight, physical packing: the tie squeezes the heads together until they rest on each other,
   small heads nestle between big ones, and any remaining holes get a bud or a leaf cluster
@@ -72,7 +75,9 @@ To embed it inside another page:
 
 URL options: `?still` turns off animation and auto-rotation (good for static embeds), and with it,
 `&open=0.3` shows the flowers part-way open. `&yaw=`, `&pitch=` and `&zoom=` set the starting view
-(e.g. `?still&pitch=1.0&zoom=0.6` looks down into the bouquet).
+(e.g. `?still&pitch=1.0&zoom=0.6` looks down into the bouquet). `&focus=1` aims the camera at the
+flowers instead of the whole bouquet (handy with a low `zoom`), and `&solo=N` makes every flower one
+variety (0 rose, 1 peony, 2 tulip, 3 daisy, 4 anemone, 5 ranunculus, 6 carnation, 7 lily, 8 hydrangea).
 
 ## Test
 
